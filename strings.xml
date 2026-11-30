@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">N Bot</string>
+    <string name="a11y_desc">N Bot uses this service to tap and swipe the screen for the scripts you write.</string>
+</resources>
