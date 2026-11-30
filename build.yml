@@ -15,18 +15,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Unzip project
-        run: |
-          if [ ! -f NBot-project.zip ]; then
-            echo "::error::NBot-project.zip is missing in the repo root"
-            ls -la
-            exit 1
-          fi
-          rm -rf project
-          mkdir project
-          unzip -q NBot-project.zip -d project
-          ls -la project project/app/src/main
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -36,14 +24,80 @@ jobs:
         with:
           gradle-version: 8.9
 
+      - name: Rewrite Gradle files
+        run: |
+          set -e
+          M=$(find . -type f -path '*/src/main/AndroidManifest.xml' -not -path './.git/*' | head -n 1)
+          if [ -z "$M" ]; then
+            echo "::error::AndroidManifest.xml not found (need app/src/main/AndroidManifest.xml)"
+            find . -not -path './.git/*' | head -100
+            exit 1
+          fi
+          MOD=$(dirname "$(dirname "$(dirname "$M")")")
+          echo "Module dir: $MOD"
+
+          rm -f settings.gradle build.gradle "$MOD/build.gradle" build.gradle.kts settings.gradle.kts "$MOD/build.gradle.kts"
+          rm -rf buildSrc
+
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          android.nonTransitiveRClass=true
+          EOF
+
+          {
+            echo 'pluginManagement {'
+            echo '    repositories { google(); mavenCentral(); gradlePluginPortal() }'
+            echo '    plugins {'
+            echo '        id("com.android.application") version "8.7.3"'
+            echo '        id("org.jetbrains.kotlin.android") version "2.0.21"'
+            echo '    }'
+            echo '}'
+            echo 'dependencyResolutionManagement {'
+            echo '    repositories { google(); mavenCentral() }'
+            echo '}'
+            echo 'rootProject.name = "NBot"'
+            if [ "$MOD" != "." ]; then echo "include(\":$(basename "$MOD")\")"; fi
+          } > settings.gradle.kts
+
+          if [ "$MOD" != "." ]; then
+            echo "// root project: intentionally empty" > build.gradle.kts
+          fi
+
+          cat > "$MOD/build.gradle.kts" <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+
+          android {
+              namespace = "com.nbot.app"
+              compileSdk = 35
+              defaultConfig {
+                  applicationId = "com.nbot.app"
+                  minSdk = 26
+                  targetSdk = 35
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF
+
+          echo "== settings.gradle.kts =="; cat settings.gradle.kts
+          echo "== root build.gradle.kts =="; cat build.gradle.kts 2>/dev/null || echo "(none, module is root)"
+
       - name: Build debug APK
-        working-directory: project
         run: gradle assembleDebug --stacktrace
 
       - name: Collect APK
         run: |
           mkdir -p out
-          cp project/app/build/outputs/apk/debug/*.apk out/N-Bot.apk
+          cp "$(find . -path '*/build/outputs/apk/debug/*.apk' | head -n 1)" out/N-Bot.apk
 
       - uses: actions/upload-artifact@v4
         with:
